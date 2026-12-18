@@ -61,6 +61,8 @@ export const PUB_SLUG_CHAR_RE = new RegExp(String.raw`^${SLUG_CHAR}$`, "u");
  * percent-encoded too (see {@link RAW_PROFILE_SLUG_CHAR}), so `jane∕doe`
  * gives `jane%E2%88%95doe` and no output shows the lookalike itself. Raw
  * ASCII symbols are not encoded: they are still rejected.
+ * Since 3.2.0 these five also stay literal as the first unit (`/in/®-jane`
+ * gives `®-jane`).
  * Used inside a character class, not as an alternative.
  */
 const SYMBOL_CHARS = String.raw`\u00A9\u00AE\u00B0\u2120\u2122`;
@@ -83,24 +85,49 @@ const SYMBOL_CHARS = String.raw`\u00A9\u00AE\u00B0\u2120\u2122`;
  *   `🄰`), U+1F150-U+1F169 (negative circled `🅐`), U+1F170-U+1F189
  *   (negative squared `🅰`).
  *
- * Left out: the rest of the supplement, i.e. the circled italic C and R
- * (lookalikes of `©` and `®`), the raised MC/MD/MR marks, the squared
- * abbreviations and words (`🆑`, `🆒`, `🆗`: mostly emoji), and the regional
- * indicators U+1F1E6-U+1F1FF: two in a row render as a flag (`🇩🇪`), so
- * they are emoji, not letters, and an emoji still may not come first.
+ * The rest of the supplement is `\p{So}`, so since 3.2.0 it may come first
+ * too, as any non-ASCII symbol (see {@link FIRST_CHAR}). This list is still
+ * needed for the members that are `\p{No}`, not `\p{S}` (`①`, `⑴`, `⒈`,
+ * `⓪`, `🄀`).
  *
  * Only the first unit changes. Like any symbol outside {@link SYMBOL_CHARS},
  * these are never kept literally: raw or encoded, each one is a
  * percent-escape in the output (`/in/ⓞx` gives `%E2%93%9Ex`, as `/in/xⓞ`
  * already gave `x%E2%93%9E`), which `hasValidFirstUnit` in entity.ts accepts
- * through {@link LETTERLIKE_FIRST_CHAR_RE}. Used inside a character class,
+ * through {@link FIRST_ESCAPED_CHAR_RE}. Used inside a character class,
  * not as an alternative.
  */
 const LETTERLIKE_FIRST_CHARS = String.raw`①-⓿\u{1F100}-\u{1F10C}\u{1F110}-\u{1F129}\u{1F130}-\u{1F149}\u{1F150}-\u{1F169}\u{1F170}-\u{1F189}`;
 
-/** A single decoded code point that may start a person/company/school slug as an escape. */
-export const LETTERLIKE_FIRST_CHAR_RE = new RegExp(
-  String.raw`^[${LETTERLIKE_FIRST_CHARS}]$`,
+/**
+ * The ASCII characters that are neither letters nor digits: punctuation,
+ * ASCII symbols (`$`, `+`, `<`, `^`, `|`, `~`, ...), `%`, `-`, space and
+ * the controls. Used in a negative lookahead.
+ */
+const ASCII_NON_ALNUM = String.raw`\0-\/:-@\[-\x60{-\x7F`;
+
+/**
+ * The first unit of a person, company or school slug as written in the URL,
+ * other than a percent-escape: a letter or digit of any script, one of the
+ * {@link LETTERLIKE_FIRST_CHARS}, or (since 3.2.0) any non-ASCII symbol
+ * (`\p{S}`: `☁`, `®`, emoji, flags, `€`, `∕`). A live example that
+ * 3.0.0-3.1.2 rejected: `/in/%E2%98%81-…` (`☁-…`). ASCII symbols and
+ * punctuation, combining marks, format characters (U+200E, U+FE0F, ...) and
+ * whitespace still may not come first.
+ *
+ * One character class behind a negative lookahead, so it is matched once and
+ * does not overlap `%` or `[~-]`: no backtracking.
+ */
+const FIRST_CHAR = String.raw`(?![${ASCII_NON_ALNUM}])[\p{L}\p{Nd}\p{S}${LETTERLIKE_FIRST_CHARS}]`;
+
+/**
+ * A single decoded code point that may start a person/company/school slug
+ * as an escape: one of the {@link LETTERLIKE_FIRST_CHARS} or any non-ASCII
+ * symbol. `hasValidFirstUnit` in entity.ts uses it on the first escape of a
+ * normalized slug.
+ */
+export const FIRST_ESCAPED_CHAR_RE = new RegExp(
+  String.raw`^(?![${ASCII_NON_ALNUM}])[\p{S}${LETTERLIKE_FIRST_CHARS}]$`,
   "u",
 );
 
@@ -111,14 +138,14 @@ const PROFILE_SLUG_CHAR = String.raw`${NOT_VARIATION_SELECTOR}[\p{L}\p{M}\p{Nd}&
  * A person, company or school slug: like {@link SLUG}, but it may also contain
  * `~` and the symbols in {@link SYMBOL_CHARS} (`/in/jane-doe-cfa®`), and may start
  * with any run of `-`/`~` (`/in/-jane-doe-`, `/in/~janedoe`, `/in/jane~doe` are
- * all live profiles). The first unit after that run must be a letter, digit or
- * percent-escape, so `/in/-`, `/in/®`, `/in/-®-` and `/company/~` are rejected.
- * After normalization only an undecodable escape, or the escape of one of
- * the {@link LETTERLIKE_FIRST_CHARS}, may come first (see `hasValidFirstUnit`
- * in entity.ts).
+ * all live profiles). The first unit after that run must be a letter, digit,
+ * one of the {@link SYMBOL_CHARS} (since 3.2.0) or a percent-escape, so
+ * `/in/-` and `/company/~` are rejected. After normalization an escape may
+ * come first only when it is undecodable or decodes to a character of
+ * {@link FIRST_ESCAPED_CHAR_RE} (see `hasValidFirstUnit` in entity.ts).
  * The legacy `/pub/` format keeps the stricter {@link SLUG}.
  */
-const PROFILE_SLUG = String.raw`[~-]*(?:${PCT}|[\p{L}\p{Nd}])(?:${PCT}|${PROFILE_SLUG_CHAR})*`;
+const PROFILE_SLUG = String.raw`[~-]*(?:${PCT}|[\p{L}\p{Nd}${SYMBOL_CHARS}])(?:${PCT}|${PROFILE_SLUG_CHAR})*`;
 
 /**
  * One character after the first unit of a person, company or school slug as
@@ -137,14 +164,13 @@ const RAW_PROFILE_SLUG_CHAR = String.raw`(?![\p{White_Space}\p{Cc}\p{Cs}])[\p{L}
 
 /**
  * A person, company or school slug as written in the URL: {@link PROFILE_SLUG}
- * with {@link RAW_PROFILE_SLUG_CHAR} after the first unit. The first unit may
- * also be one of the {@link LETTERLIKE_FIRST_CHARS} (`/in/ⓞⓡⓐ`); any other
- * raw symbol there (`/in/🔜-x`, `/in/-🔜`, `/in/®`) is rejected, like its
- * encoded form. The first unit is still matched exactly once, by a single
- * character class that does not overlap `%` or `[~-]`, so it adds no
- * backtracking.
+ * with {@link RAW_PROFILE_SLUG_CHAR} after the first unit and {@link FIRST_CHAR}
+ * as the first unit, so a raw non-ASCII symbol may come first (`/in/☁-jane`,
+ * `/in/-🔜`, `/in/®`), like its encoded form. The first unit is still
+ * matched exactly once, by a single character class that does not overlap
+ * `%` or `[~-]`, so it adds no backtracking.
  */
-const RAW_PROFILE_SLUG = String.raw`[~-]*(?:${PCT}|[\p{L}\p{Nd}${LETTERLIKE_FIRST_CHARS}])(?:${PCT}|${RAW_PROFILE_SLUG_CHAR})*`;
+const RAW_PROFILE_SLUG = String.raw`[~-]*(?:${PCT}|${FIRST_CHAR})(?:${PCT}|${RAW_PROFILE_SLUG_CHAR})*`;
 
 /** A whole, already normalized person/company/school slug (see `normalizeSlug`). */
 export const PROFILE_SLUG_RE = new RegExp(
@@ -160,11 +186,14 @@ export const PROFILE_SLUG_CHAR_RE = new RegExp(
 
 /**
  * Finds an invisible format character in a normalized person, company or
- * school slug: U+00AD (soft hyphen), U+180E, U+200B, U+200E/U+200F,
- * U+202A-U+202E, U+2060-U+2064, U+2066-U+2069 or U+FEFF. A slug holding one
- * is a copy-paste artefact, so it is rejected (since 3.1.1), raw or encoded.
+ * school slug: U+00AD (soft hyphen), U+180E, U+200B, U+202A-U+202E,
+ * U+2060-U+2064, U+2066-U+2069 or U+FEFF. A slug holding one is a
+ * copy-paste artefact, so it is rejected (since 3.1.1), raw or encoded.
  * U+200C (ZWNJ, needed in Persian and Indic names) and U+200D (ZWJ, inside
- * emoji sequences) stay allowed.
+ * emoji sequences) stay allowed, and so, since 3.2.0, do the left-to-right
+ * and right-to-left marks U+200E/U+200F, which live slugs hold
+ * (`/in/…%E2%80%8E-…`); they are output encoded and still may not come
+ * first.
  *
  * None of these may appear literally in a slug, so after `normalizeSlug`
  * each one is always its UTF-8 escape with uppercase hex, and every lead
@@ -174,7 +203,7 @@ export const PROFILE_SLUG_CHAR_RE = new RegExp(
  * position, with no repetition, so there is nothing to backtrack into.
  */
 export const INVISIBLE_ESCAPE_RE =
-  /%(?:C2%AD|E1%A0%8E|E2%80%8[BEF]|E2%80%A[A-E]|E2%81%A[0-46-9]|EF%BB%BF)/;
+  /%(?:C2%AD|E1%A0%8E|E2%80%8B|E2%80%A[A-E]|E2%81%A[0-46-9]|EF%BB%BF)/;
 
 /** The slug must fill a whole path segment: only `/`, `?`, `#` or the end may follow it. */
 const AFTER_SLUG = String.raw`(?=[/?#]|$)`;

@@ -15,7 +15,8 @@ import {
 /**
  * Since 3.1.1 a person, company or school slug holding an invisible format
  * character (a copy-paste artefact) is rejected, raw or percent-encoded.
- * ZWNJ (U+200C) and ZWJ (U+200D) stay allowed.
+ * ZWNJ (U+200C) and ZWJ (U+200D) stay allowed, and since 3.2.0 so do the
+ * left-to-right and right-to-left marks (U+200E/U+200F) after the first unit.
  */
 
 const PREFIXES = [
@@ -78,8 +79,6 @@ const INVISIBLE: [codePoint: number, name: string][] = [
   [0x00ad, "soft hyphen"],
   [0x180e, "Mongolian vowel separator"],
   [0x200b, "zero-width space"],
-  [0x200e, "left-to-right mark"],
-  [0x200f, "right-to-left mark"],
   [0x202a, "left-to-right embedding"],
   [0x202b, "right-to-left embedding"],
   [0x202c, "pop directional formatting"],
@@ -160,6 +159,11 @@ describe("neighbouring characters are unaffected", () => {
       "jane-\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}",
       "jane-%F0%9F%8F%B3%EF%B8%8F%E2%80%8D%F0%9F%8C%88",
     ],
+    // left-to-right and right-to-left marks (since 3.2.0)
+    ["jane-doe\u{200E}-1234567", "jane-doe%E2%80%8E-1234567"],
+    ["jane\u{200F}doe", "jane%E2%80%8Fdoe"],
+    ["Jane\u{1F51C}\u{200E}", "Jane%F0%9F%94%9C%E2%80%8E"],
+    ["\u{5E9}\u{5E8}\u{200F}-x", "\u{5E9}\u{5E8}%E2%80%8F-x"], // Hebrew
     // code points next to the rejected ranges
     ["jane\u{2065}doe", "jane%E2%81%A5doe"], // unassigned, between U+2064 and U+2066
     ["jane\u{2070}doe", "jane%E2%81%B0doe"], // superscript zero
@@ -189,6 +193,41 @@ describe("neighbouring characters are unaffected", () => {
       );
     });
   }
+
+  it("a left-to-right mark in lowercase hex is output in uppercase", () => {
+    const url = "https://www.linkedin.com/in/jane-doe%e2%80%8e-1234567/";
+    assert.equal(extractLinkedInProfileName(url), "jane-doe%E2%80%8E-1234567");
+    assert.equal(
+      generateCanonicalLinkedInProfileUrl(url),
+      "https://linkedin.com/in/jane-doe%E2%80%8E-1234567",
+    );
+  });
+
+  it("a capital sigma after a direction mark is lowercased by the decoded context", () => {
+    for (const slug of ["1\u{200F}Σ", "1%E2%80%8FΣ", "1%e2%80%8fσ"]) {
+      assert.equal(
+        generateCanonicalLinkedInProfileUrl(`https://linkedin.com/in/${slug}`),
+        "https://linkedin.com/in/1%E2%80%8Fσ",
+        slug,
+      );
+    }
+    // the mark is case-ignorable: after a cased letter the sigma is final
+    assert.equal(
+      generateCanonicalLinkedInProfileUrl(
+        "https://linkedin.com/in/a%E2%80%8EΣ",
+      ),
+      "https://linkedin.com/in/a%E2%80%8Eς",
+    );
+  });
+
+  it("left-to-right and right-to-left marks still may not come first", () => {
+    for (const char of ["\u{200E}", "\u{200F}"]) {
+      assertRejected(`${char}jane`);
+      assertRejected(`-${char}jane`);
+      assertRejected(`${encodeURIComponent(char)}jane`);
+      assertRejected(`~${lowerEncode(char)}jane`);
+    }
+  });
 
   it("legacy /pub/ names are unchanged", () => {
     const opts = { numeric: true };

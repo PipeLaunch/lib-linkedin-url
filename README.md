@@ -193,23 +193,31 @@ library returns the **decoded** form:
   rejecting raw symbols;
 - since 3.1.1, a person, company or school slug that holds an invisible
   format character, raw or encoded anywhere in the slug, is rejected: U+00AD
-  (soft hyphen), U+180E, U+200B, U+200E, U+200F, U+202A–U+202E,
-  U+2060–U+2064, U+2066–U+2069 and U+FEFF (`/in/jane%EF%BB%BFdoe` and a raw
-  `jane` + U+FEFF + `doe` are both invalid). ZWNJ (U+200C, used in Persian
-  and Indic names) and ZWJ (U+200D, inside emoji sequences) stay accepted
-  and are output as `%E2%80%8C` / `%E2%80%8D`. Legacy `/pub/` names are
-  unaffected;
+  (soft hyphen), U+180E, U+200B, U+202A–U+202E, U+2060–U+2064,
+  U+2066–U+2069 and U+FEFF (`/in/jane%EF%BB%BFdoe` and a raw `jane` +
+  U+FEFF + `doe` are both invalid). ZWNJ (U+200C, used in Persian and Indic
+  names) and ZWJ (U+200D, inside emoji sequences) stay accepted and are
+  output as `%E2%80%8C` / `%E2%80%8D`. Since 3.2.0 the left-to-right and
+  right-to-left marks (U+200E, U+200F) are accepted too, after the first
+  character, and output as `%E2%80%8E` / `%E2%80%8F`:
+  `/in/jane-doe%E2%80%8E-1234567` -> `jane-doe%E2%80%8E-1234567`. Legacy
+  `/pub/` names are unaffected;
 - a byte that is not valid UTF-8 is kept escaped on its own, and the bytes
   around it are still decoded: `jane%C2%AE%ff` -> `jane®%FF`;
 - validity is checked on the decoded slug, so an escape that decodes to a
-  character that may not start a slug (`%C2%AE`, `%2E`, `%5F`, ...) is rejected
+  character that may not start a slug (`%2E`, `%5F`, `%24`, ...) is rejected
   in first position, exactly like the raw character. A kept escape (`%20`,
-  `%2F`, an emoji) may not start a slug either; only a byte that is not valid
-  UTF-8 (`%FFjane`) may, and, since 3.1.2, in a person, company or school
-  slug, a letter-like symbol: a circled, parenthesized, squared or negative
-  letter or digit (U+2460–U+24FF and the A–Z/digit forms of U+1F100–U+1F189,
-  regional indicators excluded). Like any other symbol it is output
-  encoded: `/in/ⓞⓡⓐ-123456789` -> `%E2%93%9E%E2%93%A1%E2%93%90-123456789`;
+  `%2F`, U+FE0F) may not start a slug either; only a byte that is not valid
+  UTF-8 (`%FFjane`) may, and, in a person, company or school slug:
+  - since 3.1.2, a letter-like symbol: a circled, parenthesized, squared or
+    negative letter or digit (U+2460–U+24FF and the A–Z/digit forms of
+    U+1F100–U+1F189), output encoded: `/in/ⓞⓡⓐ-123456789` ->
+    `%E2%93%9E%E2%93%A1%E2%93%90-123456789`;
+  - since 3.2.0, any non-ASCII symbol (`\p{S}`: `☁`, emoji, flags, `€`,
+    `∕`), raw or encoded. `©`, `®`, `°`, `℠` and `™` stay literal
+    (`/in/%C2%AE-jane` -> `®-jane`); every other symbol is output encoded
+    (`/in/☁-jane-doe` -> `%E2%98%81-jane-doe`). ASCII symbols, punctuation,
+    combining marks and invisible characters still may not come first;
 - the slug is put in Unicode NFC, so `cafe%CC%81` (decomposed) and `café`
   (composed) give the same `café`;
 - `extract*` functions keep the case of letters; `generateCanonical*`
@@ -232,14 +240,14 @@ the same way, against their stricter character set (no `~`, no symbols), so
   well-formed, but the library never contacts LinkedIn to check that the
   profile exists.
 - Person, company and school slugs must start (after any leading `-`/`~`)
-  with a letter, digit, an escape that is not valid UTF-8 or (since 3.1.2) a
-  letter-like symbol such as `ⓐ`, `⒜` or `①`, output encoded. After that the
-  only symbols allowed literally are `©`, `®`, `°`, `℠` and `™`; any other
-  symbol (emoji, slash-lookalikes such as `∕` or `⁄`, lookalikes such as `＜`
-  or `˜`) is accepted raw or percent-encoded but always output encoded
-  (since 3.1.0; 3.0.0 rejected the raw form). Any other symbol in first
-  position (`®`, `©`, emoji, flags) is rejected in both spellings. Raw ASCII symbols (`<`, `+`, `=`, `|`, ...)
-  and raw whitespace are never accepted, and neither are invisible format
+  with a letter, digit, an escape that is not valid UTF-8, a letter-like
+  symbol such as `ⓐ`, `⒜` or `①` (since 3.1.2) or any non-ASCII symbol such
+  as `☁`, `®` or an emoji (since 3.2.0). The only symbols allowed literally
+  are `©`, `®`, `°`, `℠` and `™`; any other symbol (emoji, slash-lookalikes
+  such as `∕` or `⁄`, lookalikes such as `＜` or `˜`) is accepted raw or
+  percent-encoded but always output encoded (since 3.1.0; 3.0.0 rejected
+  the raw form). Raw ASCII symbols (`<`, `+`, `=`, `|`, ...) and raw
+  whitespace are never accepted, and neither are invisible format
   characters such as U+200B or U+FEFF, raw or encoded (since 3.1.1; see
   "Slug normalization" for the list).
 - Slugs longer than 2048 characters (escapes included) are rejected, to

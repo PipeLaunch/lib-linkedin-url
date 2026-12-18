@@ -8,7 +8,7 @@ import {
   normalizeSlug,
 } from "../internal/entity.ts";
 import {
-  LETTERLIKE_FIRST_CHAR_RE,
+  FIRST_ESCAPED_CHAR_RE,
   PROFILE_SLUG_CHAR_RE,
   PUB_SLUG_CHAR_RE,
 } from "../internal/patterns.ts";
@@ -122,6 +122,57 @@ describe("canonicalSlug", () => {
   it("lowercases letters but keeps escapes uppercase", () => {
     assert.equal(canonicalSlug("Jane%2FDoe-CFA®"), "jane%2Fdoe-cfa®");
   });
+
+  // the hex digits of an escape are not letters: capital sigma is lowercased
+  // by the context of the decoded slug (Unicode Final_Sigma)
+  const SIGMA: [slug: string, expected: string][] = [
+    ["%E2%98%8EΣ", "%E2%98%8Eσ"], // ☎Σ: no cased letter before it
+    ["a%E2%98%8EΣ", "a%E2%98%8Eσ"], // ☎ is not case-ignorable: it breaks the context
+    ["a%FFΣ", "a%FFσ"], // nor is an undecodable byte
+    ["1%E2%80%8FΣ", "1%E2%80%8Fσ"], // RLM is skipped, 1 is not cased
+    ["a%E2%80%8EΣ", "a%E2%80%8Eς"], // LRM is skipped, a is cased
+    ["%E2%92%B6Σ", "%E2%92%B6ς"], // Ⓐ is cased, though kept escaped
+    ["Σ%E2%80%8Ea", "σ%E2%80%8Ea"], // a cased letter after it
+    ["ΟΔΥΣΣΕΥΣ", "οδυσσευς"],
+    ["ΟΔΥΣΣΕΥΣ-%F0%9F%94%9C", "οδυσσευς-%F0%9F%94%9C"],
+  ];
+  for (const [slug, expected] of SIGMA) {
+    it(`"${slug}" -> "${expected}"`, () => {
+      assert.equal(canonicalSlug(slug), expected);
+      assert.equal(canonicalSlug(expected), expected);
+    });
+  }
+
+  it("equals toLowerCase + NFC for every short slug without escapes", () => {
+    const pool = [
+      "Σ",
+      "σ",
+      "a",
+      "Α",
+      "1",
+      "-",
+      "\u0345",
+      "\u02B0",
+      "\u200E",
+      "\u0301",
+      "İ",
+    ];
+    const check = (slug: string) => {
+      assert.equal(
+        canonicalSlug(slug),
+        slug.toLowerCase().normalize("NFC"),
+        JSON.stringify(slug),
+      );
+    };
+    for (const a of pool) {
+      for (const b of pool) {
+        for (const c of pool) {
+          check(`${a}${b}${c}`);
+          check(`${a}Σ${b}${c}`);
+        }
+      }
+    }
+  });
 });
 
 describe("normalizeSlug with the /pub/ character set", () => {
@@ -148,8 +199,8 @@ describe("normalizeSlug length limit", () => {
   });
 });
 
-describe("LETTERLIKE_FIRST_CHAR_RE", () => {
-  // [first, last] code points of each allowed range, inclusive
+describe("FIRST_ESCAPED_CHAR_RE", () => {
+  // [first, last] code points of each letter-like range, inclusive
   const RANGES: [first: number, last: number][] = [
     [0x2460, 0x24ff], // Enclosed Alphanumerics
     [0x1f100, 0x1f10c], // digit full stop / comma, circled sans-serif zero
@@ -158,31 +209,53 @@ describe("LETTERLIKE_FIRST_CHAR_RE", () => {
     [0x1f150, 0x1f169], // negative circled A-Z
     [0x1f170, 0x1f189], // negative squared A-Z
   ];
+  const letterLike = (cp: number) =>
+    RANGES.some(([first, last]) => cp >= first && cp <= last);
 
-  it("accepts exactly the listed ranges in U+2400-U+24FF and U+1F100-U+1F1FF", () => {
-    const allowed = (cp: number) =>
-      RANGES.some(([first, last]) => cp >= first && cp <= last);
+  it("accepts the letter-like ranges and every non-ASCII \\p{S}, nothing else", () => {
     for (const [start, end] of [
-      [0x2400, 0x24ff],
-      [0x1f100, 0x1f1ff],
+      [0x0000, 0x2fff],
+      [0xfe00, 0xffff],
+      [0x1f000, 0x1faff],
     ] as const) {
       for (let cp = start; cp <= end; cp++) {
+        if (cp >= 0xd800 && cp <= 0xdfff) continue;
         const char = String.fromCodePoint(cp);
         assert.equal(
-          LETTERLIKE_FIRST_CHAR_RE.test(char),
-          allowed(cp),
+          FIRST_ESCAPED_CHAR_RE.test(char),
+          letterLike(cp) || (cp > 0x7f && /\p{S}/u.test(char)),
           `U+${cp.toString(16).toUpperCase()}`,
         );
       }
     }
   });
 
-  it("matches one code point only, and none of the literal slug characters", () => {
-    assert.equal(LETTERLIKE_FIRST_CHAR_RE.test("ⓐⓑ"), false);
-    assert.equal(LETTERLIKE_FIRST_CHAR_RE.test("a"), false);
-    assert.equal(LETTERLIKE_FIRST_CHAR_RE.test("®"), false);
-    assert.equal(LETTERLIKE_FIRST_CHAR_RE.test("\u{1F1E9}"), false);
-    // none of them is kept literally, so the output form is always an escape
+  it("matches one code point only", () => {
+    for (const [char, expected] of [
+      ["ⓐ", true],
+      ["①", true], // \p{No}, accepted through the letter-like list
+      ["☁", true],
+      ["®", true],
+      ["\u{1F1E9}", true], // a regional indicator
+      ["\u{1F3FB}", true], // a skin-tone modifier (\p{Sk})
+      ["€", true],
+      ["ⓐⓑ", false],
+      ["☁☁", false],
+      ["a", false],
+      ["$", false], // ASCII symbols
+      ["^", false],
+      ["~", false],
+      ["²", false], // \p{No} outside the letter-like list
+      ["、", false], // punctuation
+      ["\u{200E}", false], // left-to-right mark
+      ["\u{FE0F}", false], // variation selector
+    ] as const) {
+      assert.equal(FIRST_ESCAPED_CHAR_RE.test(char), expected, char);
+    }
+  });
+
+  it("the letter-like symbols are never kept literally", () => {
+    // so the output form is always an escape
     for (const [first, last] of RANGES) {
       for (let cp = first; cp <= last; cp++) {
         assert.equal(

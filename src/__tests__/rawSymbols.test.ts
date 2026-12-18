@@ -336,26 +336,10 @@ describe("letter-like symbols may start a slug (since 3.1.2)", () => {
     }
   });
 
-  // still rejected first, raw and encoded
+  // invisible characters next to it are still rejected, raw and encoded
   const REJECTED = [
-    "®jane",
-    "©jane",
-    "°jane",
-    "™jane",
-    "℠jane",
-    "\u{1F51C}jane", // emoji
-    "\u{1F600}",
-    "\u{1F1E9}\u{1F1EA}-jane", // regional indicators: the flag 🇩🇪
-    "\u{1F1E6}jane", // a lone regional indicator
-    "\u{1F197}jane", // squared OK, an emoji
-    "\u{1F12B}jane", // circled italic C, a © lookalike
-    "\u{1F10D}jane", // circled zero with slash, just after the digit forms
-    "\u{1F18A}jane", // crossed negative squared P, just after Z
-    "─jane", // box drawing, just after the block
-    "∕jane", // slash-lookalike
     "\u{200B}ⓐjane", // invisible before the letter-like one
     "ⓐ\u{200B}jane", // invisible after it
-    "-®jane",
   ];
   for (const slug of REJECTED) {
     it(`still rejects ${JSON.stringify(slug)} raw and encoded`, () => {
@@ -372,8 +356,8 @@ describe("letter-like symbols may start a slug (since 3.1.2)", () => {
     });
   }
 
-  it("still rejects %C2%AE and %2E first", () => {
-    for (const slug of ["%C2%AE", "%c2%aejane", "%2Ejane", "-%C2%AE-"]) {
+  it("still rejects %2E first", () => {
+    for (const slug of ["%2Ejane", "-%2Ejane"]) {
       const url = `https://linkedin.com/in/${slug}`;
       assert.equal(isValidLinkedInProfileUrl(url), false, url);
       assert.equal(generateCanonicalLinkedInProfileUrl(url), "", url);
@@ -391,17 +375,152 @@ describe("letter-like symbols may start a slug (since 3.1.2)", () => {
   });
 });
 
+describe("any non-ASCII symbol may start a slug (since 3.2.0)", () => {
+  // a live shape that 3.0.0-3.1.2 rejected, raw and encoded
+  const RAW = "☁-jane-doe-123456789";
+  const ENCODED = "%E2%98%81-jane-doe-123456789";
+
+  for (const slug of [ENCODED, RAW]) {
+    it(`https://www.linkedin.com/in/${slug}/ -> /in/${ENCODED}`, () => {
+      const url = `https://www.linkedin.com/in/${slug}/`;
+      assert.equal(isValidLinkedInProfileUrl(url), true);
+      assert.equal(extractLinkedInProfileName(url), ENCODED);
+      assert.equal(
+        generateCanonicalLinkedInProfileUrl(url),
+        `https://linkedin.com/in/${ENCODED}`,
+      );
+      assert.equal(extractLinkedInProfileName(url.toLowerCase()), ENCODED);
+    });
+  }
+
+  it(`${RAW}: the canonical URL is a fixed point`, () => {
+    const canonical = `https://linkedin.com/in/${ENCODED}`;
+    assert.equal(generateCanonicalLinkedInProfileUrl(canonical), canonical);
+    assert.equal(extractLinkedInProfileName(canonical), ENCODED);
+  });
+
+  // [slug, extracted slug]; the extracted slug is also the canonical one
+  const FIRST: [slug: string, extracted: string][] = [
+    ["☁\u{FE0F}-jane", "%E2%98%81%EF%B8%8F-jane"], // with a variation selector
+    ["\u{1F51C}-x", "%F0%9F%94%9C-x"], // emoji
+    ["\u{1F600}", "%F0%9F%98%80"], // a slug made of one symbol
+    ["\u{1F51C}\u{1F51C}", "%F0%9F%94%9C%F0%9F%94%9C"],
+    ["\u{1F469}\u{200D}\u{1F4BB}-dev", "%F0%9F%91%A9%E2%80%8D%F0%9F%92%BB-dev"], // ZWJ sequence
+    ["\u{1F1E9}\u{1F1EA}-jane", "%F0%9F%87%A9%F0%9F%87%AA-jane"], // the flag 🇩🇪
+    ["\u{1F1E6}jane", "%F0%9F%87%A6jane"], // a lone regional indicator
+    ["\u{1F3FB}jane", "%F0%9F%8F%BBjane"], // a skin-tone modifier
+    ["\u{1F197}jane", "%F0%9F%86%97jane"], // squared OK
+    ["\u{1F12B}jane", "%F0%9F%84%ABjane"], // circled italic C
+    ["\u{1F10D}jane", "%F0%9F%84%8Djane"], // circled zero with slash
+    ["\u{1F18A}jane", "%F0%9F%86%8Ajane"], // crossed negative squared P
+    ["─jane", "%E2%94%80jane"], // box drawing
+    ["∕jane", "%E2%88%95jane"], // a slash-lookalike, never kept literally
+    ["＜jane", "%EF%BC%9Cjane"], // fullwidth <, a math symbol
+    ["€uro", "%E2%82%ACuro"], // a currency symbol
+    ["-\u{1F51C}jane", "-%F0%9F%94%9Cjane"], // after a leading run
+    ["~∕jane", "~%E2%88%95jane"],
+    // the five symbols allowed literally stay literal
+    ["®jane", "®jane"],
+    ["©jane", "©jane"],
+    ["°jane", "°jane"],
+    ["™jane", "™jane"],
+    ["℠jane", "℠jane"],
+    ["®", "®"],
+    ["-®jane", "-®jane"],
+    ["-®-", "-®-"],
+  ];
+  for (const [slug, extracted] of FIRST) {
+    it(`${JSON.stringify(slug)} -> "${extracted}", raw == encoded`, () => {
+      for (const spelling of [slug, encodeURIComponent(slug)]) {
+        const url = `https://linkedin.com/in/${spelling}`;
+        assert.equal(isValidLinkedInProfileUrl(url), true, url);
+        assert.equal(extractLinkedInProfileName(url), extracted, url);
+        const canonical = `https://linkedin.com/in/${extracted}`;
+        assert.equal(generateCanonicalLinkedInProfileUrl(url), canonical, url);
+        assert.equal(generateCanonicalLinkedInProfileUrl(canonical), canonical);
+      }
+      assertSameAsEncoded(slug);
+      assertSameAsEncoded(slug, "/?trk=x");
+    });
+  }
+
+  it("a capital sigma after the symbol gives one canonical URL in both cases", () => {
+    for (const slug of ["☎Σ", "☎σ", "%E2%98%8EΣ", "%e2%98%8eσ"]) {
+      assert.equal(
+        generateCanonicalLinkedInProfileUrl(`https://linkedin.com/in/${slug}`),
+        "https://linkedin.com/in/%E2%98%8Eσ",
+        slug,
+      );
+    }
+  });
+
+  it("company and school slugs follow the same rule", () => {
+    assert.equal(
+      generateCanonicalCompanyLinkedInProfileUrl(
+        "https://www.linkedin.com/company/☁-Acme/about/",
+      ),
+      "https://linkedin.com/company/%E2%98%81-acme",
+    );
+    assert.equal(
+      extractCompanyLinkedInProfileName("linkedin.com/company/%c2%aeacme"),
+      "®acme",
+    );
+    assert.equal(
+      generateCanonicalSchoolLinkedInProfileUrl(
+        "https://de.linkedin.com/school/\u{1F393}-acme",
+        { keepTld: true },
+      ),
+      "https://de.linkedin.com/school/%F0%9F%8E%93-acme",
+    );
+  });
+
+  // still rejected first, raw and encoded
+  const REJECTED = [
+    "$jane", // ASCII symbols
+    "^jane",
+    "|jane",
+    "、jane", // non-ASCII punctuation (\p{P})
+    "¿jane",
+    "«jane",
+    "²jane", // a number that is not a digit (\p{No})
+    "\u{0301}jane", // a combining mark
+    "\u{FE0F}jane", // a variation selector
+    "\u{200E}jane", // left-to-right mark (\p{Cf})
+    "-\u{200F}jane", // right-to-left mark after a leading run
+    "\u{200B}☁jane", // invisible before the symbol
+    "☁\u{200B}jane", // invisible after it
+  ];
+  for (const slug of REJECTED) {
+    it(`still rejects ${JSON.stringify(slug)} raw and encoded`, () => {
+      assertSameAsEncoded(slug);
+      for (const url of [
+        `https://linkedin.com/in/${slug}`,
+        `https://linkedin.com/in/${encodeURIComponent(slug)}`,
+        `https://linkedin.com/company/${slug}`,
+        `https://linkedin.com/school/${encodeURIComponent(slug)}`,
+      ]) {
+        assert.equal(isValidLinkedInProfileUrl(url), false, url);
+        assert.equal(isValidCompanyLinkedInProfileUrl(url), false, url);
+        assert.equal(extractLinkedInProfileName(url), "", url);
+      }
+    });
+  }
+
+  it("legacy /pub/ names are unchanged: a symbol first is rejected", () => {
+    const opts = { numeric: true };
+    for (const name of ["☁jane", "%E2%98%81jane", "®jane", "%C2%AEjane"]) {
+      assert.equal(
+        isValidLinkedInProfileUrl(`linkedin.com/pub/${name}/1/2/3`, opts),
+        false,
+        name,
+      );
+    }
+  });
+});
+
 describe("raw characters that are still rejected", () => {
   // the encoded spelling is rejected too: raw and encoded agree
-  const SAME = [
-    "\u{1F51C}-x", // a symbol as the first unit
-    "\u{1F51C}",
-    "-\u{1F51C}jane",
-    "~∕jane",
-    "∕jane",
-    "\u{FE0F}jane",
-    "®jane",
-  ];
+  const SAME = ["\u{FE0F}jane", "\u{0301}jane", "、jane"];
   for (const slug of SAME) {
     it(`rejects ${JSON.stringify(slug)} raw and encoded`, () => {
       assertSameAsEncoded(slug);
