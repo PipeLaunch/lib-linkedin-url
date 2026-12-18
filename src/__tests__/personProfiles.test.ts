@@ -320,6 +320,22 @@ describe("unicode symbols and percent-encoding", () => {
     ],
     // an escape of an allowed ASCII character is decoded
     ["https://linkedin.com/in/%4Aane", "Jane", "https://linkedin.com/in/jane"],
+    // since 3.2.0 the allowed symbols may also come first, raw or encoded
+    ["https://linkedin.com/in/®", "®", "https://linkedin.com/in/®"],
+    ["https://linkedin.com/in/-®-", "-®-", "https://linkedin.com/in/-®-"],
+    ["https://linkedin.com/in/®Jane", "®Jane", "https://linkedin.com/in/®jane"],
+    ["https://linkedin.com/in/%C2%AE", "®", "https://linkedin.com/in/®"],
+    ["https://linkedin.com/in/-%c2%ae-", "-®-", "https://linkedin.com/in/-®-"],
+    [
+      "https://linkedin.com/in/%E2%84%A2jane",
+      "™jane",
+      "https://linkedin.com/in/™jane",
+    ],
+    [
+      "https://linkedin.com/in/%C2%AE%FF",
+      "®%FF",
+      "https://linkedin.com/in/®%FF",
+    ],
   ];
   for (const [url, slug, canonical] of cases) {
     it(`${url} -> "${slug}", "${canonical}"`, () => {
@@ -338,17 +354,8 @@ describe("unicode symbols and percent-encoding", () => {
   }
 
   const invalid = [
-    "https://linkedin.com/in/®",
-    "https://linkedin.com/in/-®-",
-    "https://linkedin.com/in/®jane",
     "https://linkedin.com/in/jane doe®",
     "https://linkedin.com/in/jane®%",
-    // the encoded spellings are rejected just like the raw ones
-    "https://linkedin.com/in/%C2%AE",
-    "https://linkedin.com/in/-%C2%AE-",
-    "https://linkedin.com/in/%E2%84%A2jane",
-    // an undecodable byte after the symbol does not hide it
-    "https://linkedin.com/in/%C2%AE%FF",
     // escapes decoding to a character that may not start a slug
     "https://linkedin.com/in/%2Ejane",
     "https://linkedin.com/in/%5Fjane",
@@ -576,10 +583,11 @@ describe("first unit after normalization", () => {
     "https://linkedin.com/in/%20jane",
     "https://linkedin.com/in/%2Fjane",
     "https://linkedin.com/in/-%2Fjane",
-    "https://linkedin.com/in/%F0%9F%98%80",
-    "https://linkedin.com/in/%E2%88%95jane",
-    "https://linkedin.com/in/%EF%BC%8Fjane", // fullwidth ／
+    "https://linkedin.com/in/%24jane", // $, an ASCII symbol
+    "https://linkedin.com/in/%EF%BC%8Fjane", // fullwidth ／, punctuation
+    "https://linkedin.com/in/%E3%80%81jane", // 、, punctuation
     "https://linkedin.com/in/%EF%B8%8Fjane", // U+FE0F
+    "https://linkedin.com/in/%E2%80%8Ejane", // U+200E
     "https://www.linkedin.com/company/%20acme",
     "https://www.linkedin.com/school/%2Facme",
   ];
@@ -597,6 +605,15 @@ describe("first unit after normalization", () => {
     ["https://linkedin.com/in/%ffjane", "https://linkedin.com/in/%FFjane"],
     ["https://linkedin.com/in/~%C2jane", "https://linkedin.com/in/~%C2jane"],
     ["https://linkedin.com/in/%41ne", "https://linkedin.com/in/ane"],
+    // since 3.2.0, so may the escape of any non-ASCII symbol
+    [
+      "https://linkedin.com/in/%f0%9f%98%80",
+      "https://linkedin.com/in/%F0%9F%98%80",
+    ],
+    [
+      "https://linkedin.com/in/%E2%88%95Jane",
+      "https://linkedin.com/in/%E2%88%95jane",
+    ],
   ];
   for (const [url, canonical] of accepted) {
     it(`accepts ${url} -> "${canonical}"`, () => {

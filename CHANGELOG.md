@@ -5,6 +5,42 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-17
+
+### Changed
+
+- A person, company or school slug may now start with any non-ASCII symbol
+  (`\p{S}`), raw or encoded, also after a leading `-`/`~`: `☁`, emoji,
+  flags, `€`, `∕` and `® © ° ℠ ™`. 3.0.0–3.1.2 rejected live slugs such as
+  `/in/%E2%98%81-…` (`☁-…`). `/in/☁-jane-doe-123456789` now extracts
+  `%E2%98%81-jane-doe-123456789`: the symbol is output percent-encoded,
+  like any symbol after the first unit, so a lookalike still cannot pass
+  for another slug. `© ® ° ℠ ™` stay literal, as they already did after
+  the first unit (`/in/%C2%AE-jane` -> `®-jane`). A slug made only of
+  symbols (`/in/☁`, `/in/®`) is valid. ASCII symbols, punctuation (`、`,
+  `¿`), numbers that are not digits (`²`), combining marks, variation
+  selectors, invisible format characters and whitespace still may not come
+  first.
+- The left-to-right and right-to-left marks U+200E and U+200F are no longer
+  rejected as invisible characters: live slugs hold them
+  (`/in/…%E2%80%8E-…`). Raw or encoded, they are output percent-encoded:
+  `/in/jane-doe%E2%80%8E-1234567` extracts `jane-doe%E2%80%8E-1234567`.
+  They still may not come first. Every other invisible character listed
+  for 3.1.1 stays rejected.
+- Legacy `/pub/` names are unchanged. Apart from the fix below, results for
+  every URL that 3.1.2 accepted are unchanged.
+
+### Fixed
+
+- `generateCanonical*` lowercased a capital sigma `Σ` that follows a kept
+  escape to final `ς` when the escape ended in a hex letter (`A`–`F`), because
+  that hex letter counted as the letter before the sigma. So `/in/a☎Σ` gave
+  `a%E2%98%8Eς` but `/in/a☎σ` gave `a%E2%98%8Eσ`: two canonical URLs for one
+  slug (since 3.0.0). The sigma is now lowercased by the Unicode
+  Final_Sigma rule applied to the decoded slug, so both give
+  `a%E2%98%8Eσ`. Escapes are still not case-folded, and a slug without
+  escapes gives the same result as before.
+
 ## [3.1.2] - 2026-11-24
 
 ### Fixed
@@ -272,6 +308,7 @@ upgrading if you store or compare these values.
 
 - Initial release
 
+[3.2.0]: https://github.com/PipeLaunch/lib-linkedin-url/compare/v3.1.2...v3.2.0
 [3.1.2]: https://github.com/PipeLaunch/lib-linkedin-url/compare/v3.1.1...v3.1.2
 [3.1.1]: https://github.com/PipeLaunch/lib-linkedin-url/compare/v3.1.0...v3.1.1
 [3.1.0]: https://github.com/PipeLaunch/lib-linkedin-url/compare/v3.0.0...v3.1.0

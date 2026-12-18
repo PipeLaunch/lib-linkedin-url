@@ -55,6 +55,10 @@ const CASES: [kind: string, expression: string][] = [
     "lib.isValidLinkedInProfileUrl(`https://linkedin.com/in/ⓐ${slug}`)",
   ],
   [
+    "person, symbol first unit",
+    "lib.isValidLinkedInProfileUrl(`https://linkedin.com/in/☁${slug}`)",
+  ],
+  [
     "legacy /pub/",
     "lib.isValidLinkedInProfileUrl(`https://linkedin.com/pub/${slug}/1/2/3`, { numeric: true })",
   ],

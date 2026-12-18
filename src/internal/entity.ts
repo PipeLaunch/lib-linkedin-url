@@ -2,7 +2,7 @@ import {
   COMPANY_RE,
   DUPLICATED_RE,
   INVISIBLE_ESCAPE_RE,
-  LETTERLIKE_FIRST_CHAR_RE,
+  FIRST_ESCAPED_CHAR_RE,
   PERSON_RE,
   PROFILE_SLUG_CHAR_RE,
   PROFILE_SLUG_RE,
@@ -171,8 +171,9 @@ function decodeSequenceAt(
  * escape that still decodes to a character is one that may not appear
  * literally (space, `/`, an emoji, a lookalike symbol, U+FE0F, ...). Such a
  * slug is rejected, exactly like its raw form; only an escape that is not
- * valid UTF-8, or one whose character `allowedEscaped` accepts (the
- * letter-like `ⓞ` of a person, company or school slug), may start a slug.
+ * valid UTF-8, or one whose character `allowedEscaped` accepts (in a person,
+ * company or school slug: the letter-like `ⓞ` and, since 3.2.0, any
+ * non-ASCII symbol such as `☁` or an emoji), may start a slug.
  */
 function hasValidFirstUnit(slug: string, allowedEscaped?: RegExp): boolean {
   const run = /^[~-]*((?:%[0-9a-f]{2})+)/i.exec(slug)?.[1];
@@ -185,9 +186,91 @@ function hasValidFirstUnit(slug: string, allowedEscaped?: RegExp): boolean {
  * Lowercases a normalized slug for a canonical URL, keeping the hex digits of
  * the remaining percent-escapes uppercase. NFC is re-applied because
  * lowercasing can leave a string that is no longer in NFC.
+ *
+ * Capital sigma is the one context-dependent mapping of `toLowerCase`: it
+ * becomes final `ς` after a cased letter, else `σ`. That context is read
+ * from the decoded slug (see {@link lowercaseSigmaAware}), never from the
+ * hex digits of an escape, so `/in/☎Σ` and `/in/☎σ` give one URL.
  */
 export function canonicalSlug(slug: string): string {
-  return nfcOutsideEscapes(upperEscapes(slug.toLowerCase()));
+  const lowered = slug.includes("Σ")
+    ? lowercaseSigmaAware(slug)
+    : slug.toLowerCase();
+  return nfcOutsideEscapes(upperEscapes(lowered));
+}
+
+const CASED_RE = /\p{Cased}/u;
+const CASE_IGNORABLE_RE = /\p{Case_Ignorable}/u;
+
+/** One unit of a normalized slug: a literal code point, or one escaped UTF-8 sequence or byte. */
+interface SlugUnit {
+  /** The text as it is in the slug. */
+  text: string;
+  /** The code point it stands for; `null` for a byte that is not valid UTF-8. */
+  char: string | null;
+  literal: boolean;
+}
+
+function slugUnits(slug: string): SlugUnit[] {
+  const units: SlugUnit[] = [];
+  slug.split(/((?:%[0-9a-f]{2})+)/i).forEach((part, index) => {
+    if (index % 2 === 0) {
+      for (const char of part) units.push({ text: char, char, literal: true });
+      return;
+    }
+    const escapes = part.match(/%[0-9a-f]{2}/gi) ?? [];
+    let i = 0;
+    while (i < escapes.length) {
+      const decoded = decodeSequenceAt(escapes, i);
+      const length = decoded?.length ?? 1;
+      units.push({
+        text: escapes.slice(i, i + length).join(""),
+        char: decoded?.char ?? null,
+        literal: false,
+      });
+      i += length;
+    }
+  });
+  return units;
+}
+
+/**
+ * For each unit, whether the nearest unit before it (step 1) or after it
+ * (step -1, scanning from the end) that is not case-ignorable is cased, as
+ * in the Unicode Final_Sigma condition. An undecodable byte counts as a
+ * non-cased character. One linear pass, so a long slug costs O(n).
+ */
+function casedNeighbour(units: readonly SlugUnit[], step: 1 | -1): boolean[] {
+  const result: boolean[] = new Array<boolean>(units.length);
+  let cased = false;
+  const start = step === 1 ? 0 : units.length - 1;
+  for (let i = start; i >= 0 && i < units.length; i += step) {
+    result[i] = cased;
+    const char = units[i]?.char ?? null;
+    if (char === null) cased = false;
+    else if (!CASE_IGNORABLE_RE.test(char)) cased = CASED_RE.test(char);
+  }
+  return result;
+}
+
+/**
+ * Lowercases the literal text of a slug, leaving escapes as they are, and
+ * maps each capital sigma by the Unicode Final_Sigma rule applied to the
+ * decoded slug: `ς` when a cased letter comes before it and none after it
+ * (case-ignorable characters such as U+200E skipped), else `σ`. For a slug
+ * without escapes this gives exactly `slug.toLowerCase()`.
+ */
+function lowercaseSigmaAware(slug: string): string {
+  const units = slugUnits(slug);
+  const before = casedNeighbour(units, 1);
+  const after = casedNeighbour(units, -1);
+  return units
+    .map((unit, i) => {
+      if (!unit.literal) return unit.text;
+      if (unit.text !== "Σ") return unit.text.toLowerCase();
+      return before[i] && !after[i] ? "ς" : "σ";
+    })
+    .join("");
 }
 
 /**
@@ -237,7 +320,7 @@ export function matchEntityUrl(
   const slug = normalizeSlug(encodeRawSlugSymbols(match[2] ?? ""));
   if (
     !PROFILE_SLUG_RE.test(slug) ||
-    !hasValidFirstUnit(slug, LETTERLIKE_FIRST_CHAR_RE) ||
+    !hasValidFirstUnit(slug, FIRST_ESCAPED_CHAR_RE) ||
     INVISIBLE_ESCAPE_RE.test(slug) ||
     !fitsLengthLimit(slug)
   ) {
